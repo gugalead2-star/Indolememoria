@@ -34,7 +34,16 @@ function indoleEngine(){
  const clean=(s,n=340)=>String(s||'').replace(/[\x00-\x1f\s]+/g,' ').replace(/[{]/g,'｛').replace(/[}]/g,'｝').replace(/[<>]/g,' ').replace(/[\[\]]/g,' ').trim().slice(0,n);
  const stop=new Set(('ontem hoje amanha agora ainda antes depois onde quando quem como mesmo mesma sempre aquele aquela aquilo desse dessa este esta isso essa esse isso aqui ali tinha tambem pelo pela para porque mais dela dele voce voces gente nossa nosso meus minha suas seus eles elas todos todas disso desde entao quase cada fazer falando disse fala falou muito nada nunca outro outra sobre pode ficou quero lembro lembra cena historia qual tinha estava estava tava seria eram tinha havia sido todo mais tudo acho eram certo quero assim coisa cara parece entre apenas tava dois dele nessa queria daquele daquela esta ate sem suas seus volta novo vezes olhar olhos olhou cabeca rosto ficou baixo olhou pouco aquele').split(' '));
  const lemma=w=>w.replace(/^(visit|convid|estud|deix|cheg|entreg|lev|aceit|guard|combin|recus|procur|oferec|volt|aparec)(ar|ei|a|o|ava|ando|ou|amos|em|er|eu|ia|e|ado|ada|ados|aram|arei|endo|am|as)$/,'$1').replace(/^(acordo|visita|promessa|objeto|convite)s$/,'$1');
- const words=s=>[...new Set((norm(s).match(/[a-z0-9]{4,}/g)||[]).filter(w=>!stop.has(w)).map(lemma))];
+ // Common verbs by themselves rarely identify an event. Keep the nouns.
+ const weak=new Set('deix volt cheg peg lev guard fic quer queria querem dizer entendi entende entender pensando lugar talvez primeiro porque tava estar olha olhei falando falei dizer dizendo amor sei disse olhar forma jeito parte parecia acho achar propriamente coisa coisas mesma sabe afinal tiver momento alguem pessoa'.split(' '));
+ const idea=/^(?:imagin(?:ar|ei|ou|a|o|ava|amos|ando|ado|acao|aria)|fantasia(?:r|va|ndo)|fantasiei|hipoteses?|hipotetic[ao]s?)$/;
+ const meaning=w=>idea.test(w)?'imaginacao':w;
+ const hypothetical=s=>/\bfantasia\b/.test(norm(s))&&/\b(?:imagin\w*|desej\w*|pensando|pensei|pedi\w*|realizar|acontecer|realidade|versao|hipotese|propost\w*|possibilidade)\b/.test(norm(s))&&!/\b(?:visti\w*|vesti\w*|roupa|carnaval|halloween|mascara|traje)\b/.test(norm(s));
+ const words=s=>{
+  const tokens=(norm(s).match(/[a-z0-9]{4,}/g)||[]).filter(w=>!stop.has(w)).map(lemma).map(meaning).filter(w=>!weak.has(w));
+  if(tokens.includes('fantasia')&&hypothetical(s))tokens.push('imaginacao');
+  return [...new Set(tokens)]
+ };
  const tags=[
  ['acordo',/\b(acordos?|promet\w*|promess\w*|combinad\w*|combinamos|pacto|condic\w*|(ta |esta |fica )fechado|termos|segredo|divida|deve|sigilo)\b/],
  ['proposta',/\b(visita\w*|convit\w*|convid\w*|propo\w*|aceit\w*|recus\w*|oferec\w*|pedi\w*|suger\w*)\b/],
@@ -67,8 +76,18 @@ function indoleEngine(){
    const txt=withoutReports(m.mes).replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,'');
    for(let s of txt.split(/\n+/)){
     if(!s.trim())continue;
-    for(const fragment of s.match(/.{1,320}(?:\s+|$)|.{320}/gu)||[]){
-     const t=clean(fragment);if(!t)continue;
+    const chunks=s.match(/.{1,320}(?:\s+|$)|.{320}/gu)||[];
+    for(let j=0;j<chunks.length;j++){
+     let t=clean(chunks[j]);if(!t)continue;
+     if(j<chunks.length-1){
+      const end=Math.max(...['.','!','?','…'].map(ch=>t.lastIndexOf(ch)));
+      // Keep the remaining words available to the next fragment.
+      if(end>=140&&end<t.length-1&&t.length-end-1<=16&&chunks[j+1].length<=320){
+       chunks[j+1]=t.slice(end+1).trim()+' '+chunks[j+1];t=t.slice(0,end+1)
+      }
+      t+=' …';
+     }
+     if(j)t='… '+t;
      const a=norm(t);
      rows.push({i,n:rows.length,t,u:!!m.is_user,name:clean(m.name,32)||'Cena',w:words(a),c:classes(a),dialog:/^["“—-]/.test(t)})
     }
@@ -78,13 +97,18 @@ function indoleEngine(){
  }
  function pick(rows,q,max=7){
   const terms=words(q),topics=classes(norm(q)),hits=[],count=new Map();
+  const ideaQuery=terms.includes('imaginacao');
+  const clarification=r=>r.u&&/\b(?:nao (?:to |estou |tava |estava )?(?:disse|falei|dizendo|falando|pedi|pedindo|quis dizer|afirmei)|quis dizer|so (?:imaginei|pensei|contei)|em nenhum momento|corrigindo)\b/.test(norm(r.t));
+  if(ideaQuery && !topics.includes('acordo') && !topics.includes('tempo'))max=Math.min(max,3);
   if(!terms.length&&!topics.length)return [];
   for(const r of rows)for(const w of r.w)count.set(w,(count.get(w)||0)+1);
   for(const r of rows){
    const ws=r.w.filter(w=>terms.includes(w)),cs=r.c.filter(c=>topics.includes(c));
    if(!ws.length&&!cs.some(c=>c==='acordo'||c==='proposta'||c==='tempo'))continue;
-   const score=ws.reduce((v,w)=>v+Math.min(7,Math.log(2+rows.length/count.get(w))),0)+cs.length*2+(r.u?2:0)+(r.c.includes('objeto')?1:0);
-   hits.push({...r,score,ws,cs})
+   if(ideaQuery&&!ws.includes('imaginacao')&&ws.length<2&&!clarification(r)&&!topics.includes('acordo')&&!topics.includes('tempo'))continue;
+   const acknowledgment=ideaQuery&&!r.u&&ws.includes('imaginacao')&&/\b(?:nao (?:ta |esta |estava )?(?:propondo|pedindo|sugerindo|exigindo)|so (?:me )?(?:contando|relatando))\b/.test(norm(r.t));
+   const score=(acknowledgment?7:0)+(clarification(r)&&ws.length?7:0)+(ideaQuery&&ws.includes('imaginacao')?5:0)+ws.reduce((v,w)=>v+Math.min(7,Math.log(2+rows.length/count.get(w))),0)+cs.length*2+(r.u?2:0)+(r.c.includes('objeto')?1:0);
+   hits.push({...r,score,ws,cs,acknowledgment})
   }
   const exact=hits.some(r=>r.ws.length);
   if(!exact&&!topics.includes('acordo')&&!topics.includes('tempo'))return [];
@@ -93,6 +117,16 @@ function indoleEngine(){
   const unique=terms.filter(t=>count.has(t)).sort((a,b)=>count.get(a)-count.get(b)).slice(0,6);
   const important=unique.filter(t=>count.get(t)>1).slice(0,3);
   const ranked=hits.slice().sort((a,b)=>b.score-a.score||b.n-a.n);
+  if(ideaQuery){
+   add(ranked.find(r=>clarification(r)&&r.ws.includes('imaginacao')));
+   add(ranked.find(r=>r.u&&r.ws.includes('imaginacao')&&!clarification(r)));
+   const reply=ranked.find(r=>r.acknowledgment);
+   if(reply){
+    const first=reply.t.split(/\s+—\s+/u)[0];
+    if(first.length>=35&&first.length<reply.t.length&&/\b(?:propondo|pedindo|sugerindo|exigindo|contando|relatando)\b/i.test(first))reply.t=first+' …';
+    add(reply)
+   }
+  }
   add(ranked.find(r=>r.ws.length)||ranked[0]);
   if(topics.includes('acordo')){
    add(ranked.find(r=>r.c.includes('acordo')&&/\b((ta |esta |fica )fechado|combinamos|acertamos|prometo|aceito|firmamos)\b/.test(norm(r.t))));
@@ -132,7 +166,7 @@ function indoleEngine(){
   for(const r of selected){
    const t=clean(withoutReports(r.t));
    if(!t)continue;
-   parts.push('Na mensagem '+(r.i+1)+' de '+clean(r.name,32)+(r.u?' (jogador)':' (pode haver várias vozes)')+' consta “'+t+'”.');
+   parts.push('Na mensagem '+(r.i+1)+' de '+clean(r.name,32)+(r.u?' (jogador)':' (várias vozes possíveis)')+' consta “'+t+'”.');
   }
   let text='';
   for(const part of parts){
@@ -145,11 +179,16 @@ function indoleEngine(){
   if(st.auto===false)return compose(facts,[],cap);
   let history=chat.filter(m=>m&&!m.is_system&&m.mes?.trim());
   if(['swipe','regenerate'].includes(type)&&history.length&&!history.at(-1).is_user)history=history.slice(0,-1);
-  const last=history.at(-1);
+  // Preview uses the same player turn as a swipe until a new message arrives.
+  const last=history.filter(m=>m.is_user&&!m.extra?.isSmallSys).at(-1)||history.at(-1);
   let q=st.focus?.trim()||withoutReports(last?.mes).slice(-440)||'';
-  if(!st.focus?.trim()&&!words(q).length&&!classes(norm(q)).length)q=withoutReports(history.at(-2)?.mes).slice(-180)||'';
+  if(!st.focus?.trim()&&!words(q).length&&!classes(norm(q)).length)q=withoutReports(history[history.lastIndexOf(last)-1]?.mes).slice(-180)||'';
   const rows=index(chat.slice(0,last?chat.lastIndexOf(last):0));
-  return compose(facts,pick(rows,q),cap)
+  const selected=pick(rows,q);
+  const contextual=words(q).includes('imaginacao')&&selected.some(r=>r.u&&r.w.includes('imaginacao')&&/\b(?:nao|quis dizer|so imaginei)\b/.test(norm(r.t)));
+  const note='Respeite as palavras de quem relatou. Imaginar algo não equivale a pedir que aconteça. Preserve a diferença entre “não disse que quero” e “não quero”. Uma interpretação alheia continua sendo uma hipótese.';
+  const result=compose(facts,selected,cap);
+  return contextual&&result&&selected.some(r=>r.u&&r.w.includes('imaginacao')&&result.includes(clean(r.t)))&&result.length+note.length+1<=cap?result+' '+note:result
  }
  return {withoutReports,parse,index,pick,line,compose,recall,clean,fact}
 }
@@ -192,7 +231,7 @@ function mount(){
  const host=document.querySelector('#extensions_settings2')||document.querySelector('#extensions_settings');
  if(!host||document.getElementById('indole30'))return;
  const root=document.createElement('details');root.id='indole30';
- root.innerHTML='<summary>Índole • Memória 4.0</summary><small id="i30info" role="status"></small><fieldset>'+
+ root.innerHTML='<summary>Índole • Memória 4.0.1</summary><small id="i30info" role="status"></small><fieldset>'+
  '<label><input type="checkbox" id="i30rhythm"> Detectar repetições neste chat</label>'+
  '<small>Independente da memória. Se houver um padrão nas respostas recentes, envia uma orientação curta junto com o próximo pedido. Desmarque para suspender.</small>'+
  '<label><input type="checkbox" id="i30on"> Ativar memória neste chat</label>'+
