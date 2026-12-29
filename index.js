@@ -1,3 +1,6 @@
+function indoleRejected(text){
+ return /^\s*(?:the request was rejected because it was considered high risk|the request was rejected due to high risk)[.!]?\s*$/i.test(text||'')
+}
 function indoleDispute(text){
  const q=String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  return /\b(?:adiando|protelando|enrolando|adiar de novo)\b/.test(q)||
@@ -14,8 +17,10 @@ function indoleRhythm(){
   const endTurn=canon(voice.slice(-520));
   const pass=/\b(?:(?:voce|vc|tu) (?:me procura|vem me procurar|que decide|tem que (?:falar|dizer|decidir))|(?:fala|diz|diga|fale) (?:isso |o que quer )?(?:com todas as letras|de uma vez|sem rodeios)|(?:agora |ai )?(?:a bola|a vez|a iniciativa) (?:e|ta|esta|fica) (?:com voce|contigo|sua)|(?:quero ver se|espero que) (?:voce|vc) (?:faz|faca) a sua|quem (?:abre a boca|fala|procura|da o primeiro passo)(?: primeiro)? e (?:voce|vc)|(?:ja )?fiz (?:a )?minha parte.{0,55}(?:sua|voce))\b/.test(endTurn);
   const defer=/\b(?:amanha|mais tarde|outro dia|depois)\b.{0,65}\b(?:pergunt\w*|convers\w*|falamos|voltamos|continu\w*|retom\w*|me procura)\b|\b(?:continuamos|conversamos|deixa(?:mos)? (?:isso )?(?:pra|para)|a gente fala)\b.{0,22}\b(?:amanha|depois|mais tarde|outro dia)\b/.test(endTurn);
-  const call=pass||/(?:\bagora (?:e )?(?:a )?(?:sua|tua) vez\b|\b(?:a decisao|a escolha) (?:agora )?e (?:sua|tua)\b|\b(?:me (?:diz|diga|conta|conte|responde|responda)|fala|responde|escolhe|decide)(?:[,.! ]+agora)?[.!…\s"”*–—-]*$|\bfala[.! ]+agora\b|(?:\bsua vez de (?:falar|decidir|escolher))\b)/u.test(last);
-  return {total:(s.match(/\?/g)||[]).length,question:voice.includes('?'),end:s.trim().endsWith('?'),call,defer,head:first?.[1]||'',frame:ls.length>=4&&ls.length%2===0&&ls.every((x,i)=>i%2?/^[—–]/.test(x):/^\*/.test(x))}
+  const earlier=canon(ls.filter(t=>/^[—–“"]/.test(t)).slice(-2).join(' ').slice(-900));
+  const indirect=/\bse (?:voce|vc|tu) quiser(?: continuar| retomar| conversar| falar)?[,\s]+(?:e )?(?:voce|vc|tu) (?:que )?(?:vem|senta|me procura|me chama|diz|decide|fala)\b/.test(earlier);
+  const call=indirect||pass||/(?:\bagora (?:e )?(?:a )?(?:sua|tua) vez\b|\b(?:a decisao|a escolha) (?:agora )?e (?:sua|tua)\b|\b(?:me (?:diz|diga|conta|conte|responde|responda)|fala|responde|escolhe|decide)(?:[,.! ]+agora)?[.!…\s"”*–—-]*$|\bfala[.! ]+agora\b|(?:\bsua vez de (?:falar|decidir|escolher))\b)/u.test(last);
+  return {total:(s.match(/\?/g)||[]).length,question:voice.includes('?'),end:s.trim().endsWith('?'),call,defer,laugh:/^\*.*\b(?:riu|ri|rindo|risada\w*|riso|gargalh\w*)\b/.test(canon((ls[0]||'').slice(0,165))),head:first?.[1]||'',frame:ls.length>=4&&ls.length%2===0&&ls.every((x,i)=>i%2?/^[—–]/.test(x):/^\*/.test(x))}
  }
  function hint(replies,player=''){
   const recent=replies.slice(-4).map(classify),tail=recent.slice(-3);
@@ -25,21 +30,34 @@ function indoleRhythm(){
   const asks=recent.filter(m=>m.question||m.call).length;
   const pattern=tail.length===3&&(tail.every(m=>m.frame)||tail.every(m=>m.head&&m.head===tail[0].head));
   const nudge=(recent.at(-1).call||asks>=3)?'Deixe a contribuição do NPC encerrar a troca. Corte cobranças de iniciativa, inclusive ordens ou indiretas no meio da fala. Preserve perguntas necessárias e consentimento.':'';
-  const pacing=pattern?'Neste turno, entre direto pela fala ou pela ação que muda a cena. Dispense os gestos intercalados de rotina. Uma frase pode bastar.':'';
-  const timing=dispute||recent.slice(-3).filter(x=>x.defer).length>=2?'Confira quem sugeriu a pausa e quem ficou de voltar ao assunto. Se o NPC mudou de ideia, preserve a escolha anterior ao mostrar a mudança. Ele pode agir, se posicionar ou encerrar agora, sem inventar intenções do jogador. Respeite uma pausa real.':'';
+  const pacing=pattern?'Em diálogo, entre direto pela fala em um só bloco, sem gestos de rotina. Em ação, prossiga pelo efeito concreto.':'';
+  const timing=dispute||recent.slice(-3).filter(x=>x.defer).length>=2?'Confira quem sugeriu a pausa e quem ficou de retomar. Reclamar de uma proposta não equivale a fazê-la. Preserve as decisões na ordem em que ocorreram. Respeite a vontade de parar.':'';
   const note=[timing,nudge,pacing].filter(Boolean).join(' ');
   return note?'Orientação de escrita para este turno. '+note:''
  }
+ // Only labels derived locally from discarded variants may influence a retry.
+ function variants(msg){
+  const source=Array.isArray(msg?.swipes)?msg.swipes:[];
+  const rows=source.filter(x=>typeof x==='string'&&x.trim()&&!indoleRejected(x)).slice(-8)
+    .map(x=>x.replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,'').trim()).filter(Boolean).map(classify);
+  const n=rows.length;
+  if(n<2)return {n,guide:''};
+  const repeated=k=>rows.filter(r=>r[k]).length>=Math.max(2,Math.ceil(n*0.6));
+  const guide=[];
+  if(repeated('laugh')||repeated('frame'))guide.push('Comece pela réplica do personagem, sem preâmbulo corporal. Mude a construção da resposta, mantendo a voz e os fatos.');
+  if(repeated('call'))guide.push('Desta vez mostre a decisão do próprio NPC e conclua sem cobrar uma resposta.');
+  return {n,guide:guide.join(' ')}
+ }
  function measure(replies){
-  let run=0,longest=0,any=0,final=0,punct=0,total=0,orders=0,frames=0,starts=0,prev='',headRun=0;
+  let laughs=0,run=0,longest=0,any=0,final=0,punct=0,total=0,orders=0,frames=0,starts=0,prev='',headRun=0;
   for(const t of replies){
-   const m=classify(t);any+=Number(!!m.total);total+=m.total;punct+=Number(m.end);orders+=Number(m.call);frames+=Number(m.frame);
+   const m=classify(t);laughs+=Number(m.laugh);any+=Number(!!m.total);total+=m.total;punct+=Number(m.end);orders+=Number(m.call);frames+=Number(m.frame);
    if(m.question){final++;run++;longest=Math.max(run,longest)}else run=0;
    headRun=m.head?(prev===m.head?headRun+1:1):0;prev=m.head;starts=Math.max(starts,headRun)
   }
-  return [replies.length+' respostas analisadas',total+' sinais de interrogação',any+' respostas com pergunta',final+' com pergunta na última fala',punct+' terminam em “?”','Maior sequência na última fala • '+longest,'Possíveis cobranças por resposta • '+orders,'Sequências alternadas de ação e fala • '+frames,'Maior sequência com a mesma palavra após asterisco • '+starts].join('\n')
+  return [replies.length+' respostas analisadas',total+' sinais de interrogação',any+' respostas com pergunta',final+' com pergunta na última fala',punct+' terminam em “?”','Maior sequência na última fala • '+longest,'Aberturas com riso em ação • '+laughs,'Possíveis cobranças por resposta • '+orders,'Sequências alternadas de ação e fala • '+frames,'Maior sequência com a mesma palavra após asterisco • '+starts].join('\n')
  }
- return {classify,hint,measure}
+ return {classify,hint,measure,variants}
 }
 
 function indoleEngine(){
@@ -85,7 +103,7 @@ function indoleEngine(){
  function index(chat){
   const rows=[];
   chat.forEach((m,i)=>{
-   if(!m||m.is_system||m.extra?.isSmallSys||typeof m.mes!=='string'||/^\s*(?:\[OOC\b|\/)/i.test(m.mes))return;
+   if(!m||indoleRejected(m.mes)||m.is_system||m.extra?.isSmallSys||typeof m.mes!=='string'||/^\s*(?:\[OOC\b|\/)/i.test(m.mes))return;
    const txt=withoutReports(m.mes).replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,'');
    for(let s of txt.split(/\n+/)){
     if(!s.trim())continue;
@@ -237,19 +255,27 @@ function indoleEngine(){
 ;(()=>{
 'use strict';
 const E=indoleEngine(),KEY='indole_memory_v3',ctx=()=>globalThis.SillyTavern.getContext();
-const read=c=>{const s=c.chatMetadata?.[KEY]||{};return {on:s.on===true,auto:s.auto!==false,rhythm:s.rhythm===true,focus:String(s.focus||'').slice(0,100),facts:Array.isArray(s.facts)?s.facts.filter(f=>f&&typeof f.value==='string').slice(0,24):[]}};
+const read=c=>{const s=c.chatMetadata?.[KEY]||{};return {on:s.on===true,auto:s.auto!==false,rhythm:s.rhythm===true,alternate:s.alternate===true,focus:String(s.focus||'').slice(0,100),facts:Array.isArray(s.facts)?s.facts.filter(f=>f&&typeof f.value==='string').slice(0,24):[]}};
 const id=c=>c.chatId??c.getCurrentChatId?.();
 const valid=c=>Boolean(id(c)&&c.chatMetadata&&Array.isArray(c.chat)&&typeof c.saveMetadata==='function');
 const pacing=indoleRhythm();
-function assemble(c,st,type,cap){
+function assemble(c,st,type,cap,diag={}){
  const memory=st.on?E.recall(c.chat,st,type,cap):'';
  if(!st.rhythm)return memory;
  const rows=c.chat.filter(m=>m&&!m.is_system&&!m.extra?.isSmallSys&&typeof m.mes==='string'&&m.mes.trim());
- if(['swipe','regenerate'].includes(type)&&rows.length&&!rows.at(-1).is_user)rows.pop();
+ const retry=['swipe','regenerate'].includes(type);
+ let candidate=null;
+ if(retry&&rows.length&&!rows.at(-1).is_user)candidate=rows.pop();
+ const variation=retry&&st.alternate?pacing.variants(candidate):{n:0,guide:''};
+ if(retry&&st.alternate)diag.variants=variation.n;
  if(/^\s*(?:\[OOC\b|\/)/i.test(rows.at(-1)?.mes||''))return memory;
  const start=rows.findIndex(m=>m.is_user);
- const snippets=start<0?[]:rows.slice(start+1).filter(m=>!m.is_user).slice(-4).map(m=>E.withoutReports(m.mes)).filter(Boolean);
- const guide=pacing.hint(snippets,rows.at(-1)?.is_user?rows.at(-1).mes:'').replace('Orientação de escrita para este turno. ','');
+ const snippets=start<0?[]:rows.slice(start+1).filter(m=>!m.is_user&&!indoleRejected(m.mes)).slice(-4).map(m=>E.withoutReports(m.mes)).filter(Boolean);
+ let guide=pacing.hint(snippets,rows.at(-1)?.is_user?rows.at(-1).mes:'').replace('Orientação de escrita para este turno. ','');
+ if(variation.guide){
+  guide=guide.replace(/Em diálogo, entre direto[^.]*\. Em ação, prossiga pelo efeito concreto\./,'').trim();
+  guide=[guide,variation.guide].filter(Boolean).join(' ');
+ }
  if(!guide)return memory;
  if(memory.length+guide.length+2>cap){
   if(guide.length+2>=cap)return memory;
@@ -274,20 +300,22 @@ globalThis.indoleMemoria30=function(chat,size,abort,type){
   while(i>=0&&(!chat[i]?.is_user||chat[i].is_system||typeof chat[i].mes!=='string'))i--;
   if(i<0){tell('Sem mensagem do jogador para receber as notas.');return}
   const cap=size>0&&size<4096?1100:3400;
-  const block=assemble(c,st,type,cap);
+  const diag={};const block=assemble(c,st,type,cap,diag);
   if(!block){tell('Nenhum acréscimo neste turno.');return}
   if(chat[i].mes.startsWith(block+'\n\n'))return;
   chat[i]={...chat[i],mes:block+'\n\n'+chat[i].mes};
-  tell('Acrescentei '+block.length+' caracteres à cópia local do pedido.');
+  tell((type==='swipe'?'Swipe':type==='regenerate'?'Regeneração':'Geração')+' • '+block.length+' caracteres na cópia local.'+(diag.variants===undefined?'':' Alternativas disponíveis para análise • '+diag.variants));
  }catch(err){console.warn('[Índole] Recuperação indisponível',err?.name)}
 };
 function mount(){
  const host=document.querySelector('#extensions_settings2')||document.querySelector('#extensions_settings');
  if(!host||document.getElementById('indole30'))return;
  const root=document.createElement('details');root.id='indole30';
- root.innerHTML='<summary>Índole • Memória 4.0.2</summary><small id="i30info" role="status"></small><fieldset>'+
+ root.innerHTML='<summary>Índole • Memória 4.1</summary><small id="i30info" role="status"></small><fieldset>'+
  '<label><input type="checkbox" id="i30rhythm"> Detectar repetições neste chat</label>'+
  '<small>Independente da memória. Se houver um padrão nas respostas recentes, envia uma orientação curta junto com o próximo pedido. Desmarque para suspender.</small>'+
+ '<label><input type="checkbox" id="i30alternate"> Comparar a forma dos swipes</label>'+
+ '<small>Opcional. Com o detector ligado, analisa localmente até oito versões disponíveis desta resposta. Se pelo menos duas seguirem um padrão dominante, pode sugerir outra forma de escrever. O texto dos swipes descartados fica fora da memória.</small>'+
  '<label><input type="checkbox" id="i30on"> Ativar memória neste chat</label>'+
  '<label><input type="checkbox" id="i30auto"> Buscar trechos automaticamente</label>'+
  '<small>A busca usa o histórico carregado. Uma fala recuperada pode estar errada. Os trechos e os registros ativos entram no pedido enviado ao seu modelo, inclusive os segredos dos NPCs.</small>'+
@@ -300,7 +328,7 @@ function mount(){
  '<label>Quem sabe e como<input id="i30who" class="text_pole" maxlength="72" placeholder="Lia e o porteiro. Bia não viu."></label>'+
  '<button id="i30add">Salvar registro</button><button id="i30cancel">Limpar campos</button></details>'+
  '<small id="i30local" role="status"></small><small>O registro local acompanha esta sessão. Não confirma recebimento pela API.</small>'+
- '<button id="i30show">Prévia do envio</button><pre id="i30preview"></pre></fieldset>';
+ '<button id="i30show">Prévia normal</button><button id="i30retry">Prévia do swipe</button><small>As prévias simulam o histórico atual. A do swipe exclui a última resposta. Uma nova mensagem do jogador muda a busca.</small><pre id="i30preview"></pre></fieldset>';
  host.append(root);
  const el=k=>root.querySelector('#i30'+k),info=t=>el('info').textContent=t;
  let chatId,editing=-1,busy=false;
@@ -311,7 +339,7 @@ function mount(){
   if(chatId!==id(c))el('local').textContent='Aguardando uma geração nesta conversa.';
   chatId=id(c);
   reset();root.querySelector('fieldset').disabled=!valid(c)||busy;
-  el('rhythm').checked=st.rhythm;el('on').checked=st.on;el('auto').checked=st.auto;el('focus').value=st.focus;el('preview').textContent='';
+  el('rhythm').checked=st.rhythm;el('alternate').checked=st.alternate;el('alternate').disabled=!st.rhythm;el('on').checked=st.on;el('auto').checked=st.auto;el('focus').value=st.focus;el('preview').textContent='';
   info(!valid(c)?'Abra uma conversa salva.':note||(st.on?'Memória ativa.':'Memória desligada.'));
   el('list').replaceChildren();
   st.facts.forEach((f,i)=>{
@@ -331,7 +359,7 @@ function mount(){
   catch{if(c.chatMetadata[KEY]===s)c.chatMetadata[KEY]=prior;msg='Falha ao salvar. Confira a conexão com o SillyTavern.'}
   finally{busy=false;draw(id(c)===id(ctx())?msg:'')}
  }
- for(const k of ['on','auto','rhythm'])el(k).onchange=()=>save(s=>s[k]=el(k).checked);
+ for(const k of ['on','auto','rhythm','alternate'])el(k).onchange=()=>save(s=>s[k]=el(k).checked);
  el('savefocus').onclick=()=>save(s=>s.focus=el('focus').value.trim());
  el('add').onclick=()=>{
   const f=Object.fromEntries(['kind','key','time','value','who'].map(k=>[k,el(k).value.trim()]));
@@ -340,7 +368,13 @@ function mount(){
   return save(s=>{if(editing>=0)s.facts.splice(editing,1);s.facts.unshift(f)})
  };
  el('cancel').onclick=reset;
- el('show').onclick=()=>{const c=ctx();el('preview').textContent=assemble(c,read(c),'normal',3400)||'Sem acréscimos para este turno. Confira os interruptores ou salve um foco de busca.'};
+ function preview(type){
+  const c=ctx(),diag={};
+  const out=assemble(c,read(c),type,3400,diag);
+  el('preview').textContent=(type==='swipe'?'Swipe':'Normal')+' • '+out.length+' caracteres'+(diag.variants===undefined?'':' • '+diag.variants+' alternativas disponíveis')+'\n\n'+(out||'Sem acréscimos neste turno.');
+ }
+ el('show').onclick=()=>preview('normal');
+ el('retry').onclick=()=>preview('swipe');
  const c=ctx();c.eventSource?.on(c.eventTypes.CHAT_CHANGED,()=>{chatId=undefined;draw()});draw()
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount,{once:true});else mount();

@@ -1,11 +1,11 @@
 {
-  "display_name": "Índole • Memória 4.0.1",
+  "display_name": "Índole • Memória 4.1",
   "loading_order": 85,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "css": "style.css",
   "author": "Índole",
-  "version": "4.0.1",
+  "version": "4.1.0",
   "generate_interceptor": "indoleMemoria30"
 }
