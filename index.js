@@ -1,3 +1,9 @@
+function indoleDispute(text){
+ const q=String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ return /\b(?:adiando|protelando|enrolando|adiar de novo)\b/.test(q)||
+ (/\b(?:amanha|depois|mais tarde|outro dia)\b/.test(q)&&
+ (/\b(?:sempre|outra vez|de novo|repete|repetiu|protagonismo|esquiva|tudo (?:pra|para)|quem (?:foi|disse|pediu|falou)|insiste|deixei pra|deixa tudo|deixou tudo)\b/.test(q)||/\bamanha\b.*\bamanha\b/.test(q)))
+}
 function indoleRhythm(){
  const canon=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  function classify(s){
@@ -5,17 +11,24 @@ function indoleRhythm(){
   const voice=ls.filter(t=>/^(?:[—–“"]|◆\d)/.test(t)).at(-1)||ls.at(-1)||'';
   const last=canon(voice.slice(-190));
   const first=canon(ls[0]||'').match(/^\*+([\p{L}]+)\b/u);
-  const call=/(?:\bagora (?:e )?(?:a )?(?:sua|tua) vez\b|\b(?:a decisao|a escolha) (?:agora )?e (?:sua|tua)\b|\b(?:me (?:diz|diga|conta|conte|responde|responda)|fala|responde|escolhe|decide)(?:[,.! ]+agora)?[.!…\s"”*–—-]*$|\bfala[.! ]+agora\b|(?:\bsua vez de (?:falar|decidir|escolher))\b)/u.test(last);
-  return {total:(s.match(/\?/g)||[]).length,question:voice.includes('?'),end:s.trim().endsWith('?'),call,head:first?.[1]||'',frame:ls.length>=4&&ls.length%2===0&&ls.every((x,i)=>i%2?/^[—–]/.test(x):/^\*/.test(x))}
+  const endTurn=canon(voice.slice(-520));
+  const pass=/\b(?:(?:voce|vc|tu) (?:me procura|vem me procurar|que decide|tem que (?:falar|dizer|decidir))|(?:fala|diz|diga|fale) (?:isso |o que quer )?(?:com todas as letras|de uma vez|sem rodeios)|(?:agora |ai )?(?:a bola|a vez|a iniciativa) (?:e|ta|esta|fica) (?:com voce|contigo|sua)|(?:quero ver se|espero que) (?:voce|vc) (?:faz|faca) a sua|quem (?:abre a boca|fala|procura|da o primeiro passo)(?: primeiro)? e (?:voce|vc)|(?:ja )?fiz (?:a )?minha parte.{0,55}(?:sua|voce))\b/.test(endTurn);
+  const defer=/\b(?:amanha|mais tarde|outro dia|depois)\b.{0,65}\b(?:pergunt\w*|convers\w*|falamos|voltamos|continu\w*|retom\w*|me procura)\b|\b(?:continuamos|conversamos|deixa(?:mos)? (?:isso )?(?:pra|para)|a gente fala)\b.{0,22}\b(?:amanha|depois|mais tarde|outro dia)\b/.test(endTurn);
+  const call=pass||/(?:\bagora (?:e )?(?:a )?(?:sua|tua) vez\b|\b(?:a decisao|a escolha) (?:agora )?e (?:sua|tua)\b|\b(?:me (?:diz|diga|conta|conte|responde|responda)|fala|responde|escolhe|decide)(?:[,.! ]+agora)?[.!…\s"”*–—-]*$|\bfala[.! ]+agora\b|(?:\bsua vez de (?:falar|decidir|escolher))\b)/u.test(last);
+  return {total:(s.match(/\?/g)||[]).length,question:voice.includes('?'),end:s.trim().endsWith('?'),call,defer,head:first?.[1]||'',frame:ls.length>=4&&ls.length%2===0&&ls.every((x,i)=>i%2?/^[—–]/.test(x):/^\*/.test(x))}
  }
- function hint(replies){
+ function hint(replies,player=''){
   const recent=replies.slice(-4).map(classify),tail=recent.slice(-3);
-  if(recent.length<2)return '';
+  if(!recent.length)return '';
+  const dispute=indoleDispute(player);
+  if(recent.length<2&&!dispute)return '';
   const asks=recent.filter(m=>m.question||m.call).length;
   const pattern=tail.length===3&&(tail.every(m=>m.frame)||tail.every(m=>m.head&&m.head===tail[0].head));
-  const nudge=(recent.at(-1).call||asks>=3)?'Deixe a contribuição do NPC encerrar a troca. Só solicite um esclarecimento que seja indispensável para a ação ou para confirmar consentimento.':'';
-  const pacing=pattern?'Varie a forma. Uma fala direta ou uma ação contínua pode bastar.':'';
-  return (nudge||pacing)?'Orientação de escrita para este turno. '+[pacing,nudge].filter(Boolean).join(' '):''
+  const nudge=(recent.at(-1).call||asks>=3)?'Deixe a contribuição do NPC encerrar a troca. Corte cobranças de iniciativa, inclusive ordens ou indiretas no meio da fala. Preserve perguntas necessárias e consentimento.':'';
+  const pacing=pattern?'Neste turno, entre direto pela fala ou pela ação que muda a cena. Dispense os gestos intercalados de rotina. Uma frase pode bastar.':'';
+  const timing=dispute||recent.slice(-3).filter(x=>x.defer).length>=2?'Confira quem sugeriu a pausa e quem ficou de voltar ao assunto. Se o NPC mudou de ideia, preserve a escolha anterior ao mostrar a mudança. Ele pode agir, se posicionar ou encerrar agora, sem inventar intenções do jogador. Respeite uma pausa real.':'';
+  const note=[timing,nudge,pacing].filter(Boolean).join(' ');
+  return note?'Orientação de escrita para este turno. '+note:''
  }
  function measure(replies){
   let run=0,longest=0,any=0,final=0,punct=0,total=0,orders=0,frames=0,starts=0,prev='',headRun=0;
@@ -174,6 +187,32 @@ function indoleEngine(){
   }
   return text?note+text+end:''
  }
+ // Recover what was actually said, including a later withdrawal or change of initiator.
+ function turnsAboutTiming(rows){
+  if(!rows.length)return [];
+  const byTurn=new Map(),floor=rows.at(-1).i-9;
+  for(const r of rows){
+   if(r.i<floor||r.u)continue;
+   const t=norm(r.t);
+   if(/\b(?:voce|vc|ele|ela) (?:me )?(?:pediu|disse|falou|sugeriu)\b/.test(t)&&!/\b(?:eu (?:vou|te|nao vou)|a gente (?:conversa|fala))\b/.test(t))continue;
+   if(!/\b(?:amanha|depois|outro dia|mais tarde|adiar|adiando|me procura)\b/.test(t))continue;
+   if(!/\b(?:convers\w*|pergunt\w*|falamos|retom\w*|continu\w*|assunto|me procura|te procuro|a gente fala|deixa\w* (?:tudo |isso )?(?:pra|para)|resolvemos|decidimos)\b/.test(t))continue;
+   const score=(r.dialog?2:0)+(/\b(?:amanha|mais tarde|outro dia)\b/.test(t)?2:0)+(/\b(?:pergunt\w*|me procura|te procuro|a gente fala|conversamos|continuamos|retomamos)\b/.test(t)?3:0);
+   let quote=r.t;
+   const pivot=t.search(/\b(?:amanha|outro dia|mais tarde|depois)\s+(?:eu|a gente|nos|te|vou|vamos|voce|falamos|conversamos)\b/);
+   if(pivot>=0){
+    const prefix=r.t.slice(0,pivot);
+    const from=Math.max(prefix.lastIndexOf('— ')+2,prefix.lastIndexOf('. ')+2,0);
+    const cut=r.t.indexOf(' — ',pivot);
+    if(from>1&&from<pivot+1&&/[—.]\s$/.test(prefix.slice(0,from))&&!/\b(?:nao|nunca|se)\s*$/.test(norm(prefix.slice(0,from-2)))){
+     const span=r.t.slice(from,cut<0?undefined:cut);
+     if(span.length>=25)quote='… '+span+(cut<0?'':' …')
+    }
+   }
+   if(!byTurn.has(r.i)||score>=byTurn.get(r.i).score)byTurn.set(r.i,{...r,t:quote,score});
+  }
+  return [...byTurn.values()].slice(-2)
+ }
  function recall(chat,st,type,cap=3400){
   const facts=(st.facts||[]).map(f=>Object.fromEntries(['value','time','key','kind','who'].map(k=>[k,withoutReports(f[k])])));
   if(st.auto===false)return compose(facts,[],cap);
@@ -184,6 +223,8 @@ function indoleEngine(){
   let q=st.focus?.trim()||withoutReports(last?.mes).slice(-440)||'';
   if(!st.focus?.trim()&&!words(q).length&&!classes(norm(q)).length)q=withoutReports(history[history.lastIndexOf(last)-1]?.mes).slice(-180)||'';
   const rows=index(chat.slice(0,last?chat.lastIndexOf(last):0));
+  const quotes=indoleDispute(q)?turnsAboutTiming(rows):[];
+  if(quotes.length)return compose(facts,quotes,cap);
   const selected=pick(rows,q);
   const contextual=words(q).includes('imaginacao')&&selected.some(r=>r.u&&r.w.includes('imaginacao')&&/\b(?:nao|quis dizer|so imaginei)\b/.test(norm(r.t)));
   const note='Respeite as palavras de quem relatou. Imaginar algo não equivale a pedir que aconteça. Preserve a diferença entre “não disse que quero” e “não quero”. Uma interpretação alheia continua sendo uma hipótese.';
@@ -208,30 +249,43 @@ function assemble(c,st,type,cap){
  if(/^\s*(?:\[OOC\b|\/)/i.test(rows.at(-1)?.mes||''))return memory;
  const start=rows.findIndex(m=>m.is_user);
  const snippets=start<0?[]:rows.slice(start+1).filter(m=>!m.is_user).slice(-4).map(m=>E.withoutReports(m.mes)).filter(Boolean);
- const guide=pacing.hint(snippets).replace('Orientação de escrita para este turno. ','');
+ const guide=pacing.hint(snippets,rows.at(-1)?.is_user?rows.at(-1).mes:'').replace('Orientação de escrita para este turno. ','');
  if(!guide)return memory;
- if(memory.length+guide.length+2>cap)return memory;
+ if(memory.length+guide.length+2>cap){
+  if(guide.length+2>=cap)return memory;
+  const shorter=E.recall(c.chat,st,type,cap-guide.length-2);
+  const pinned=E.recall(c.chat,{...st,auto:false},type,cap);
+  if(pinned&&pinned.length>E.recall(c.chat,{...st,auto:false},type,cap-guide.length-2).length)return memory;
+  return [shorter,guide].filter(Boolean).join('\n')
+ }
  return [memory,guide].filter(Boolean).join('\n')
 }
+// Local diagnostic only. Keep the status, never the content of a conversation.
+let report=()=>{};
 globalThis.indoleMemoria30=function(chat,size,abort,type){
  try{
   const c=ctx();
-  if(!valid(c)||['quiet','impersonate','dryRun'].includes(type)||!Array.isArray(chat)||chat===c.chat)return;
+  if(!valid(c)||['quiet','impersonate','dryRun'].includes(type)||!Array.isArray(chat))return;
+  const stamp=new Date().toLocaleTimeString('pt-BR');
+  const tell=message=>report(id(c),stamp+' • '+message);
+  if(chat===c.chat){tell('Sem alteração. O app forneceu o histórico original.');return}
   const st=read(c);if(!st.on&&!st.rhythm)return;
   let i=chat.length-1;
   while(i>=0&&(!chat[i]?.is_user||chat[i].is_system||typeof chat[i].mes!=='string'))i--;
-  if(i<0)return;
+  if(i<0){tell('Sem mensagem do jogador para receber as notas.');return}
   const cap=size>0&&size<4096?1100:3400;
   const block=assemble(c,st,type,cap);
-  if(!block||chat[i].mes.startsWith(block+'\n\n'))return;
+  if(!block){tell('Nenhum acréscimo neste turno.');return}
+  if(chat[i].mes.startsWith(block+'\n\n'))return;
   chat[i]={...chat[i],mes:block+'\n\n'+chat[i].mes};
+  tell('Acrescentei '+block.length+' caracteres à cópia local do pedido.');
  }catch(err){console.warn('[Índole] Recuperação indisponível',err?.name)}
 };
 function mount(){
  const host=document.querySelector('#extensions_settings2')||document.querySelector('#extensions_settings');
  if(!host||document.getElementById('indole30'))return;
  const root=document.createElement('details');root.id='indole30';
- root.innerHTML='<summary>Índole • Memória 4.0.1</summary><small id="i30info" role="status"></small><fieldset>'+
+ root.innerHTML='<summary>Índole • Memória 4.0.2</summary><small id="i30info" role="status"></small><fieldset>'+
  '<label><input type="checkbox" id="i30rhythm"> Detectar repetições neste chat</label>'+
  '<small>Independente da memória. Se houver um padrão nas respostas recentes, envia uma orientação curta junto com o próximo pedido. Desmarque para suspender.</small>'+
  '<label><input type="checkbox" id="i30on"> Ativar memória neste chat</label>'+
@@ -245,13 +299,17 @@ function mount(){
  '<label>O que ficou estabelecido<textarea id="i30value" rows="3" class="text_pole" maxlength="270" placeholder="Lia deixou a chave na recepção. Retirada pendente."></textarea></label>'+
  '<label>Quem sabe e como<input id="i30who" class="text_pole" maxlength="72" placeholder="Lia e o porteiro. Bia não viu."></label>'+
  '<button id="i30add">Salvar registro</button><button id="i30cancel">Limpar campos</button></details>'+
+ '<small id="i30local" role="status"></small><small>O registro local acompanha esta sessão. Não confirma recebimento pela API.</small>'+
  '<button id="i30show">Prévia do envio</button><pre id="i30preview"></pre></fieldset>';
  host.append(root);
  const el=k=>root.querySelector('#i30'+k),info=t=>el('info').textContent=t;
  let chatId,editing=-1,busy=false;
+ report=(cid,message)=>{if(cid===chatId)el('local').textContent=message};
  function reset(){editing=-1;for(const k of ['key','time','value','who'])el(k).value='';el('kind').value='Evento';el('add').textContent='Salvar registro'}
  function draw(note){
-  const c=ctx(),st=read(c);chatId=id(c);
+  const c=ctx(),st=read(c);
+  if(chatId!==id(c))el('local').textContent='Aguardando uma geração nesta conversa.';
+  chatId=id(c);
   reset();root.querySelector('fieldset').disabled=!valid(c)||busy;
   el('rhythm').checked=st.rhythm;el('on').checked=st.on;el('auto').checked=st.auto;el('focus').value=st.focus;el('preview').textContent='';
   info(!valid(c)?'Abra uma conversa salva.':note||(st.on?'Memória ativa.':'Memória desligada.'));
@@ -283,7 +341,7 @@ function mount(){
  };
  el('cancel').onclick=reset;
  el('show').onclick=()=>{const c=ctx();el('preview').textContent=assemble(c,read(c),'normal',3400)||'Sem acréscimos para este turno. Confira os interruptores ou salve um foco de busca.'};
- const c=ctx();c.eventSource?.on(c.eventTypes.CHAT_CHANGED,()=>draw());draw()
+ const c=ctx();c.eventSource?.on(c.eventTypes.CHAT_CHANGED,()=>{chatId=undefined;draw()});draw()
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount,{once:true});else mount();
 if(globalThis.SillyTavern){const c=ctx();if(c.eventTypes?.APP_READY)c.eventSource?.on(c.eventTypes.APP_READY,mount)}
