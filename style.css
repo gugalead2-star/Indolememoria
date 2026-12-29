@@ -1,0 +1,9 @@
+#indole30 {padding:8px 4px;overflow-wrap:anywhere}
+#indole30 summary {cursor:pointer;padding:9px 2px;font-weight:600}
+#indole30 label {display:block;margin:8px 0}
+#indole30 .text_pole {display:block;width:100%;min-width:0;box-sizing:border-box;margin:4px 0; font:inherit}
+#indole30 button {font:inherit;color:inherit;background:transparent;border:1px solid currentColor;cursor:pointer;border-radius:9px;padding:7px 11px;margin:3px}
+#indole30 small {display:block;opacity:.87;margin:5px 0}
+#indole30 .i30fact {border-bottom:1px solid #8887;padding:8px 0}
+#indole30 pre {white-space:pre-wrap;font:inherit;font-size:.88em;overflow:auto;max-height:40vh}
+#indole30 fieldset {border:0;min-width:0;padding:0;margin:0}

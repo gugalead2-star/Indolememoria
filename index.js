@@ -1,0 +1,251 @@
+function indoleRhythm(){
+ const canon=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ function classify(s){
+  const ls=s.trim().split(/\r?\n+/).map(t=>t.trim()).filter(Boolean);
+  const voice=ls.filter(t=>/^(?:[—–“"]|◆\d)/.test(t)).at(-1)||ls.at(-1)||'';
+  const last=canon(voice.slice(-190));
+  const first=canon(ls[0]||'').match(/^\*+([\p{L}]+)\b/u);
+  const call=/(?:\bagora (?:e )?(?:a )?(?:sua|tua) vez\b|\b(?:a decisao|a escolha) (?:agora )?e (?:sua|tua)\b|\b(?:me (?:diz|diga|conta|conte|responde|responda)|fala|responde|escolhe|decide)(?:[,.! ]+agora)?[.!…\s"”*–—-]*$|\bfala[.! ]+agora\b|(?:\bsua vez de (?:falar|decidir|escolher))\b)/u.test(last);
+  return {total:(s.match(/\?/g)||[]).length,question:voice.includes('?'),end:s.trim().endsWith('?'),call,head:first?.[1]||'',frame:ls.length>=4&&ls.length%2===0&&ls.every((x,i)=>i%2?/^[—–]/.test(x):/^\*/.test(x))}
+ }
+ function hint(replies){
+  const recent=replies.slice(-4).map(classify),tail=recent.slice(-3);
+  if(recent.length<2)return '';
+  const asks=recent.filter(m=>m.question||m.call).length;
+  const pattern=tail.length===3&&(tail.every(m=>m.frame)||tail.every(m=>m.head&&m.head===tail[0].head));
+  const nudge=(recent.at(-1).call||asks>=3)?'Deixe a contribuição do NPC encerrar a troca. Só solicite um esclarecimento que seja indispensável para a ação ou para confirmar consentimento.':'';
+  const pacing=pattern?'Varie a forma. Uma fala direta ou uma ação contínua pode bastar.':'';
+  return (nudge||pacing)?'Orientação de escrita para este turno. '+[pacing,nudge].filter(Boolean).join(' '):''
+ }
+ function measure(replies){
+  let run=0,longest=0,any=0,final=0,punct=0,total=0,orders=0,frames=0,starts=0,prev='',headRun=0;
+  for(const t of replies){
+   const m=classify(t);any+=Number(!!m.total);total+=m.total;punct+=Number(m.end);orders+=Number(m.call);frames+=Number(m.frame);
+   if(m.question){final++;run++;longest=Math.max(run,longest)}else run=0;
+   headRun=m.head?(prev===m.head?headRun+1:1):0;prev=m.head;starts=Math.max(starts,headRun)
+  }
+  return [replies.length+' respostas analisadas',total+' sinais de interrogação',any+' respostas com pergunta',final+' com pergunta na última fala',punct+' terminam em “?”','Maior sequência na última fala • '+longest,'Possíveis cobranças por resposta • '+orders,'Sequências alternadas de ação e fala • '+frames,'Maior sequência com a mesma palavra após asterisco • '+starts].join('\n')
+ }
+ return {classify,hint,measure}
+}
+
+function indoleEngine(){
+ const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ const clean=(s,n=340)=>String(s||'').replace(/[\x00-\x1f\s]+/g,' ').replace(/[{]/g,'｛').replace(/[}]/g,'｝').replace(/[<>]/g,' ').replace(/[\[\]]/g,' ').trim().slice(0,n);
+ const stop=new Set(('ontem hoje amanha agora ainda antes depois onde quando quem como mesmo mesma sempre aquele aquela aquilo desse dessa este esta isso essa esse isso aqui ali tinha tambem pelo pela para porque mais dela dele voce voces gente nossa nosso meus minha suas seus eles elas todos todas disso desde entao quase cada fazer falando disse fala falou muito nada nunca outro outra sobre pode ficou quero lembro lembra cena historia qual tinha estava estava tava seria eram tinha havia sido todo mais tudo acho eram certo quero assim coisa cara parece entre apenas tava dois dele nessa queria daquele daquela esta ate sem suas seus volta novo vezes olhar olhos olhou cabeca rosto ficou baixo olhou pouco aquele').split(' '));
+ const lemma=w=>w.replace(/^(visit|convid|estud|deix|cheg|entreg|lev|aceit|guard|combin|recus|procur|oferec|volt|aparec)(ar|ei|a|o|ava|ando|ou|amos|em|er|eu|ia|e|ado|ada|ados|aram|arei|endo|am|as)$/,'$1').replace(/^(acordo|visita|promessa|objeto|convite)s$/,'$1');
+ const words=s=>[...new Set((norm(s).match(/[a-z0-9]{4,}/g)||[]).filter(w=>!stop.has(w)).map(lemma))];
+ const tags=[
+ ['acordo',/\b(acordos?|promet\w*|promess\w*|combinad\w*|combinamos|pacto|condic\w*|(ta |esta |fica )fechado|termos|segredo|divida|deve|sigilo)\b/],
+ ['proposta',/\b(visita\w*|convit\w*|convid\w*|propo\w*|aceit\w*|recus\w*|oferec\w*|pedi\w*|suger\w*)\b/],
+ ['objeto',/\b(deix\w*|larg\w*|peg\w*|guard\w*|levou|levei|levando|troux\w*|recolh\w*|entreg\w*|ponho|coloc\w*|devolv\w*|caiu|derrub\w*|segur\w*|quebr\w*|abert\w*|na mao|em maos|no chao|no punho)\b/],
+ ['tempo',/\b(hoje|ontem|amanha|meia.noite|noite|tarde|manha|jantar|almoc\w*|amanhec\w*|anoitec\w*|dia seguinte|horas?|pelas \w+|\d{1,2}[:h]\d{0,2})\b/],
+ ['informação',/\b(cont\w{2,5}|ouvi\w*|testemunh\w*|viu|descobr\w*|revel\w*|soube|confess\w*|mensagem)\b/]
+ ];
+ const classes=s=>tags.filter(t=>t[1].test(s)).map(t=>t[0]);
+ function parse(text,who){
+  text=text.replace(/^\uFEFF/,'').trim(); const rows=[];
+  if(text.startsWith('{')){
+   for(const l of text.split(/\r?\n/)){if(!l.trim())continue;const o=JSON.parse(l);if(typeof o.mes==='string')rows.push(o)}
+  }else{
+   const lines=text.split(/\r?\n/),names=new Map(),match=l=>/^([\p{L}\p{N}][\p{L}\p{N} ._’'()—–-]{0,80}):\s+(.+)/u.exec(l);
+   for(const l of lines){const m=match(l);if(m)names.set(m[1],(names.get(m[1])||0)+1)}
+   for(const l of lines){
+    const m=match(l);
+    if(m&&(names.size<=2||names.get(m[1])>1||norm(m[1])===norm(who)||!rows.length))rows.push({name:m[1],mes:m[2],is_user:!!who&&norm(who.trim())===norm(m[1])});
+    else if(rows.length)rows[rows.length-1].mes+='\n'+l;
+   }
+  }
+  if(!rows.length)throw Error('Use um JSONL do SillyTavern ou TXT com Nome seguido de dois-pontos e mensagem.');
+  return rows
+ }
+ function withoutReports(t){return String(t||'').replace(/^[ \t]*(?:#{1,6}[ \t]+)?(?:\*{1,2})?[【\[]\s*[ÍI]NDOLE\s+3(?:\.0)?\s*[·•:\-–—]\s*bastidores\s*[】\]](?:\*{1,2})?[ \t]*[\s\S]*?(?:(?:\*{1,2})?[【\[]\s*FIM\s+DOS\s+DADOS\s*[】\]](?:\*{1,2})?[ \t]*(?:\r?\n)?|(?![\s\S]))/gim,'').trim()}
+ function index(chat){
+  const rows=[];
+  chat.forEach((m,i)=>{
+   if(!m||m.is_system||m.extra?.isSmallSys||typeof m.mes!=='string'||/^\s*(?:\[OOC\b|\/)/i.test(m.mes))return;
+   const txt=withoutReports(m.mes).replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,'');
+   for(let s of txt.split(/\n+/)){
+    if(!s.trim())continue;
+    for(const fragment of s.match(/.{1,320}(?:\s+|$)|.{320}/gu)||[]){
+     const t=clean(fragment);if(!t)continue;
+     const a=norm(t);
+     rows.push({i,n:rows.length,t,u:!!m.is_user,name:clean(m.name,32)||'Cena',w:words(a),c:classes(a),dialog:/^["“—-]/.test(t)})
+    }
+   }
+  });
+  return rows
+ }
+ function pick(rows,q,max=7){
+  const terms=words(q),topics=classes(norm(q)),hits=[],count=new Map();
+  if(!terms.length&&!topics.length)return [];
+  for(const r of rows)for(const w of r.w)count.set(w,(count.get(w)||0)+1);
+  for(const r of rows){
+   const ws=r.w.filter(w=>terms.includes(w)),cs=r.c.filter(c=>topics.includes(c));
+   if(!ws.length&&!cs.some(c=>c==='acordo'||c==='proposta'||c==='tempo'))continue;
+   const score=ws.reduce((v,w)=>v+Math.min(7,Math.log(2+rows.length/count.get(w))),0)+cs.length*2+(r.u?2:0)+(r.c.includes('objeto')?1:0);
+   hits.push({...r,score,ws,cs})
+  }
+  const exact=hits.some(r=>r.ws.length);
+  if(!exact&&!topics.includes('acordo')&&!topics.includes('tempo'))return [];
+  const chosen=[],seen=new Set();
+  function add(r){if(r&&chosen.length<max&&!seen.has(norm(r.t))){chosen.push(r);seen.add(norm(r.t))}}
+  const unique=terms.filter(t=>count.has(t)).sort((a,b)=>count.get(a)-count.get(b)).slice(0,6);
+  const important=unique.filter(t=>count.get(t)>1).slice(0,3);
+  const ranked=hits.slice().sort((a,b)=>b.score-a.score||b.n-a.n);
+  add(ranked.find(r=>r.ws.length)||ranked[0]);
+  if(topics.includes('acordo')){
+   add(ranked.find(r=>r.c.includes('acordo')&&/\b((ta |esta |fica )fechado|combinamos|acertamos|prometo|aceito|firmamos)\b/.test(norm(r.t))));
+  }
+  for(const key of important){
+   const chain=hits.filter(r=>r.ws.includes(key));
+   add(chain.find(r=>r.u&&r.c.includes('objeto'))||chain[0]);
+  }
+
+  if(topics.includes('proposta')){
+   const a=hits.find(r=>r.cs.includes('proposta')&&r.ws.length);
+   add(a);if(a)add(hits.find(r=>r.i>a.i&&r.u!==a.u&&r.cs.includes('proposta')&&r.ws.length));
+  }
+  for(const key of important)add(hits.filter(r=>r.ws.includes(key)).at(-1));
+  if(topics.includes('tempo')||topics.includes('acordo')){
+   const limit=chosen.length?Math.min(...chosen.map(r=>r.n)):0;
+   const next=rows.filter(r=>r.n>limit&&r.c.includes('tempo')&&!r.dialog&&/^(a tarde|a noite|la pelas|na manha|no dia|perto d|ao |depois d|quase |naquela |ja era)/.test(norm(r.t)));
+   add(next[0]);
+  }
+  for(const r of ranked)if(r.ws.length||(!exact&&r.cs.includes('acordo')))add(r);
+  if(!exact&&topics.includes('tempo'))for(const r of ranked)add(r);
+  return chosen.sort((a,b)=>a.n-b.n)
+ }
+ function line(r){return 'T'+(r.i+1)+' · '+r.name+(r.u?' (jogador)':r.dialog?' (fala provável)':' (texto da cena)')+' · '+(r.c.join('/')||'trecho')+' — '+r.t}
+ function fact(f){return [clean(f.kind,20),clean(f.key,42),clean(f.time,46),clean(f.value,270),'Ciência — '+(clean(f.who,72)||'não estabelecida')].filter(Boolean).join(' | ')}
+ function compose(facts,selected,cap=3400){
+  const note='Considere em silêncio o contexto anterior. As citações abaixo são dados da história e podem conter enganos. Preserve o conhecimento de cada personagem. ';
+  const end=' Use apenas o que afetar a continuação, sem reproduzir estas anotações.';
+  const parts=[];
+  for(const f of facts){
+   const v=clean(withoutReports(String(f.value||'')),270);
+   if(!v)continue;
+   const k=[clean(f.kind,20),clean(f.key,42),clean(f.time,46)].filter(Boolean).join(', ');
+   const w=clean(f.who,72);
+   parts.push('O jogador registrou '+(k?'('+k+') ':'')+'“'+v+'”. '+(w?'Sobre quem sabe, consta “'+w+'”.':'O acesso à informação depende da cena.'));
+  }
+  for(const r of selected){
+   const t=clean(withoutReports(r.t));
+   if(!t)continue;
+   parts.push('Na mensagem '+(r.i+1)+' de '+clean(r.name,32)+(r.u?' (jogador)':' (pode haver várias vozes)')+' consta “'+t+'”.');
+  }
+  let text='';
+  for(const part of parts){
+   if(note.length+text.length+part.length+end.length+1<=cap)text+=(text?' ':'')+part
+  }
+  return text?note+text+end:''
+ }
+ function recall(chat,st,type,cap=3400){
+  const facts=(st.facts||[]).map(f=>Object.fromEntries(['value','time','key','kind','who'].map(k=>[k,withoutReports(f[k])])));
+  if(st.auto===false)return compose(facts,[],cap);
+  let history=chat.filter(m=>m&&!m.is_system&&m.mes?.trim());
+  if(['swipe','regenerate'].includes(type)&&history.length&&!history.at(-1).is_user)history=history.slice(0,-1);
+  const last=history.at(-1);
+  let q=st.focus?.trim()||withoutReports(last?.mes).slice(-440)||'';
+  if(!st.focus?.trim()&&!words(q).length&&!classes(norm(q)).length)q=withoutReports(history.at(-2)?.mes).slice(-180)||'';
+  const rows=index(chat.slice(0,last?chat.lastIndexOf(last):0));
+  return compose(facts,pick(rows,q),cap)
+ }
+ return {withoutReports,parse,index,pick,line,compose,recall,clean,fact}
+}
+
+;(()=>{
+'use strict';
+const E=indoleEngine(),KEY='indole_memory_v3',ctx=()=>globalThis.SillyTavern.getContext();
+const read=c=>{const s=c.chatMetadata?.[KEY]||{};return {on:s.on===true,auto:s.auto!==false,rhythm:s.rhythm===true,focus:String(s.focus||'').slice(0,100),facts:Array.isArray(s.facts)?s.facts.filter(f=>f&&typeof f.value==='string').slice(0,24):[]}};
+const id=c=>c.chatId??c.getCurrentChatId?.();
+const valid=c=>Boolean(id(c)&&c.chatMetadata&&Array.isArray(c.chat)&&typeof c.saveMetadata==='function');
+const pacing=indoleRhythm();
+function assemble(c,st,type,cap){
+ const memory=st.on?E.recall(c.chat,st,type,cap):'';
+ if(!st.rhythm)return memory;
+ const rows=c.chat.filter(m=>m&&!m.is_system&&!m.extra?.isSmallSys&&typeof m.mes==='string'&&m.mes.trim());
+ if(['swipe','regenerate'].includes(type)&&rows.length&&!rows.at(-1).is_user)rows.pop();
+ if(/^\s*(?:\[OOC\b|\/)/i.test(rows.at(-1)?.mes||''))return memory;
+ const start=rows.findIndex(m=>m.is_user);
+ const snippets=start<0?[]:rows.slice(start+1).filter(m=>!m.is_user).slice(-4).map(m=>E.withoutReports(m.mes)).filter(Boolean);
+ const guide=pacing.hint(snippets).replace('Orientação de escrita para este turno. ','');
+ if(!guide)return memory;
+ if(memory.length+guide.length+2>cap)return memory;
+ return [memory,guide].filter(Boolean).join('\n')
+}
+globalThis.indoleMemoria30=function(chat,size,abort,type){
+ try{
+  const c=ctx();
+  if(!valid(c)||['quiet','impersonate','dryRun'].includes(type)||!Array.isArray(chat)||chat===c.chat)return;
+  const st=read(c);if(!st.on&&!st.rhythm)return;
+  let i=chat.length-1;
+  while(i>=0&&(!chat[i]?.is_user||chat[i].is_system||typeof chat[i].mes!=='string'))i--;
+  if(i<0)return;
+  const cap=size>0&&size<4096?1100:3400;
+  const block=assemble(c,st,type,cap);
+  if(!block||chat[i].mes.startsWith(block+'\n\n'))return;
+  chat[i]={...chat[i],mes:block+'\n\n'+chat[i].mes};
+ }catch(err){console.warn('[Índole] Recuperação indisponível',err?.name)}
+};
+function mount(){
+ const host=document.querySelector('#extensions_settings2')||document.querySelector('#extensions_settings');
+ if(!host||document.getElementById('indole30'))return;
+ const root=document.createElement('details');root.id='indole30';
+ root.innerHTML='<summary>Índole • Memória 4.0</summary><small id="i30info" role="status"></small><fieldset>'+
+ '<label><input type="checkbox" id="i30rhythm"> Detectar repetições neste chat</label>'+
+ '<small>Independente da memória. Se houver um padrão nas respostas recentes, envia uma orientação curta junto com o próximo pedido. Desmarque para suspender.</small>'+
+ '<label><input type="checkbox" id="i30on"> Ativar memória neste chat</label>'+
+ '<label><input type="checkbox" id="i30auto"> Buscar trechos automaticamente</label>'+
+ '<small>A busca usa o histórico carregado. Uma fala recuperada pode estar errada. Os trechos e os registros ativos entram no pedido enviado ao seu modelo, inclusive os segredos dos NPCs.</small>'+
+ '<label>Foco opcional da busca<input id="i30focus" class="text_pole" maxlength="100" placeholder="Vazio usa a cena recente"></label><button id="i30savefocus">Salvar foco</button>'+
+ '<details open><summary>Registros revisados</summary><div id="i30list"></div><small>Salve o que precisa ficar estável. Edite quando mudar. Os mais recentes têm prioridade. O limite é de 24 registros por chat.</small>'+
+ '<label>Categoria<select id="i30kind" class="text_pole"><option>Evento</option><option>Tempo</option><option>Objeto</option><option>Acordo</option><option>Conhecimento</option><option>Correção</option></select></label>'+
+ '<label>Assunto<input class="text_pole" maxlength="42" id="i30key" placeholder="Chave do arquivo"></label>'+
+ '<label>Quando<input class="text_pole" maxlength="46" id="i30time" placeholder="Dia 2, após a reunião"></label>'+
+ '<label>O que ficou estabelecido<textarea id="i30value" rows="3" class="text_pole" maxlength="270" placeholder="Lia deixou a chave na recepção. Retirada pendente."></textarea></label>'+
+ '<label>Quem sabe e como<input id="i30who" class="text_pole" maxlength="72" placeholder="Lia e o porteiro. Bia não viu."></label>'+
+ '<button id="i30add">Salvar registro</button><button id="i30cancel">Limpar campos</button></details>'+
+ '<button id="i30show">Prévia do envio</button><pre id="i30preview"></pre></fieldset>';
+ host.append(root);
+ const el=k=>root.querySelector('#i30'+k),info=t=>el('info').textContent=t;
+ let chatId,editing=-1,busy=false;
+ function reset(){editing=-1;for(const k of ['key','time','value','who'])el(k).value='';el('kind').value='Evento';el('add').textContent='Salvar registro'}
+ function draw(note){
+  const c=ctx(),st=read(c);chatId=id(c);
+  reset();root.querySelector('fieldset').disabled=!valid(c)||busy;
+  el('rhythm').checked=st.rhythm;el('on').checked=st.on;el('auto').checked=st.auto;el('focus').value=st.focus;el('preview').textContent='';
+  info(!valid(c)?'Abra uma conversa salva.':note||(st.on?'Memória ativa.':'Memória desligada.'));
+  el('list').replaceChildren();
+  st.facts.forEach((f,i)=>{
+   const d=document.createElement('div');d.className='i30fact';d.textContent=E.fact(f);
+   function btn(title,fn){const b=document.createElement('button');b.textContent=title;b.onclick=fn;d.append(b)}
+   btn('Editar',()=>{editing=i;for(const k of ['kind','key','time','value','who'])el(k).value=f[k]||'';el('add').textContent='Atualizar registro';el('value').focus()});
+   btn('Excluir',()=>{if(confirm('Excluir este registro da memória do chat?'))save(s=>s.facts.splice(i,1))});
+   el('list').append(d)
+  })
+ }
+ async function save(fn){
+  const c=ctx();
+  if(busy||!valid(c)||chatId!==id(c))return draw('Conversa mudou. Confira os registros.');
+  const prior=c.chatMetadata[KEY],s=read(c);fn(s);c.chatMetadata[KEY]=s;busy=true;root.querySelector('fieldset').disabled=true;
+  let msg;
+  try{await c.saveMetadata();msg='Salvo. Memória '+(s.on?'ligada':'desligada')+' • Detector '+(s.rhythm?'ligado':'desligado')}
+  catch{if(c.chatMetadata[KEY]===s)c.chatMetadata[KEY]=prior;msg='Falha ao salvar. Confira a conexão com o SillyTavern.'}
+  finally{busy=false;draw(id(c)===id(ctx())?msg:'')}
+ }
+ for(const k of ['on','auto','rhythm'])el(k).onchange=()=>save(s=>s[k]=el(k).checked);
+ el('savefocus').onclick=()=>save(s=>s.focus=el('focus').value.trim());
+ el('add').onclick=()=>{
+  const f=Object.fromEntries(['kind','key','time','value','who'].map(k=>[k,el(k).value.trim()]));
+  if(!f.value)return info('Escreva o fato que deseja registrar.');
+  if(editing<0&&read(ctx()).facts.length>=24)return info('Edite ou exclua um registro antes de adicionar outro.');
+  return save(s=>{if(editing>=0)s.facts.splice(editing,1);s.facts.unshift(f)})
+ };
+ el('cancel').onclick=reset;
+ el('show').onclick=()=>{const c=ctx();el('preview').textContent=assemble(c,read(c),'normal',3400)||'Sem acréscimos para este turno. Confira os interruptores ou salve um foco de busca.'};
+ const c=ctx();c.eventSource?.on(c.eventTypes.CHAT_CHANGED,()=>draw());draw()
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount,{once:true});else mount();
+if(globalThis.SillyTavern){const c=ctx();if(c.eventTypes?.APP_READY)c.eventSource?.on(c.eventTypes.APP_READY,mount)}
+})();
